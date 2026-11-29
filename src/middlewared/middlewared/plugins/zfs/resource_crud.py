@@ -279,6 +279,7 @@ class ZFSResourceService(Service):
             rename_impl(
                 tls, current_name, new_name, recursive, no_unmount, force_unmount
             )
+            self.middleware.call_sync('pool.dataset.rename_encrypted_records', current_name, new_name)
         except ZFSPathNotASnapshotException:
             raise ValidationError(schema, "recursive is only valid for snapshots")
         except ZFSPathAlreadyExistsException as e:

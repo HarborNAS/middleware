@@ -165,3 +165,26 @@ def test_pool_snapshot_rename_recursive(rename_test_pool):
             call("pool.dataset.delete", root, {"recursive": True})
         except Exception:
             pass
+
+
+def test_zfs_resource_rename_moves_stored_keys(rename_test_pool):
+    pool = rename_test_pool['name']
+    src, dst = f'{pool}/test_rename_keys', f'{pool}/test_rename_keys_new'
+    child = f'{src}/child'
+    call('pool.dataset.create', {
+        'name': src,
+        'encryption': True,
+        'inherit_encryption': False,
+        'encryption_options': {'key': '0' * 64},
+    })
+    call('pool.dataset.create', {
+        'name': child,
+        'encryption': True,
+        'inherit_encryption': False,
+        'encryption_options': {'key': '1' * 64},
+    })
+
+    call('zfs.resource.rename', src, dst, False, False, True)
+
+    assert call('pool.dataset.export_key', dst, False, job=True) == '0' * 64
+    assert call('pool.dataset.export_key', f'{dst}/child', False, job=True) == '1' * 64

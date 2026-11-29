@@ -66,6 +66,26 @@ class PoolDatasetService(Service):
             await self.middleware.call('datastore.delete', DATASET_DATABASE_MODEL_NAME, ds['id'])
 
     @private
+    def rename_encrypted_records(self, old, new):
+        """Move stored hex/KMIP key rows when a dataset or ancestor is renamed."""
+        # Filter in Python. A datastore prefix filter maps to SQL LIKE, where
+        # underscores in valid dataset names are wildcards.
+        rows = [
+            row for row in self.middleware.call_sync('datastore.query', DATASET_DATABASE_MODEL_NAME)
+            if row['name'] == old or row['name'].startswith(f'{old}/')
+        ]
+        for row in rows:
+            self.middleware.call_sync(
+                'datastore.update',
+                DATASET_DATABASE_MODEL_NAME,
+                row['id'],
+                {'name': new + row['name'].removeprefix(old)},
+            )
+        if rows:
+            # Refresh KMIP's in-memory name-to-key map after every row has moved.
+            self.middleware.call_sync('kmip.sync_zfs_keys', [row['id'] for row in rows])
+
+    @private
     def validate_encryption_data(self, job, verrors, encryption_dict, schema):
         opts = {}
         if not encryption_dict['enabled']:
