@@ -92,6 +92,8 @@ class ZPoolVdev(BaseModel):
     """Child vdevs."""
     top_guid: int | None = None
     """GUID of the top-level vdev this belongs to."""
+    path: str | None = None
+    """Device path stored in the vdev config; null for missing or interior vdevs."""
 
 
 class ZPoolTopology(BaseModel):

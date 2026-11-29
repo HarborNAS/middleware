@@ -133,3 +133,26 @@ async def test_normalize_gpu_option(gpu_list, value, expected):
     result = await app_schema_obj.normalize_gpu_configuration('', value, '', '')
     assert result is not None
     assert result == expected
+
+
+@pytest.mark.asyncio
+async def test_normalize_gpu_option_refreshes_replaced_nvidia_uuid():
+    middleware = Middleware()
+    service = AppSchemaService(middleware)
+    middleware['app.gpu_choices_internal'] = lambda *args: [{
+        'pci_slot': '0000:02:00.0',
+        'vendor': 'NVIDIA',
+        'vendor_specific_config': {'uuid': 'GPU-current'},
+        'error': None,
+    }]
+    value = {
+        'use_all_gpus': False,
+        'kfd_device_exists': False,
+        'nvidia_gpu_selection': {
+            '0000:02:00.0': {'use_gpu': True, 'uuid': 'GPU-replaced'},
+        },
+    }
+
+    result = await service.normalize_gpu_configuration('', value, '', '')
+
+    assert result['nvidia_gpu_selection']['0000:02:00.0']['uuid'] == 'GPU-current'

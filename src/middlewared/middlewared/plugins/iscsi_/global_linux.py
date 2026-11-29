@@ -8,6 +8,8 @@ from middlewared.service_exception import MatchNotFound
 from middlewared.utils import run
 from middlewared.utils.filter_list import filter_list
 
+from .utils import sanitize_extent
+
 
 class ISCSIGlobalService(Service):
 
@@ -111,9 +113,7 @@ class ISCSIGlobalService(Service):
             return
 
         try:
-            # CORE ctl device names are incompatible with SCALE SCST
-            # so (similarly to scst.mako.conf) replace period with underscore, slash with dash
-            extent_name = extent[0]["name"].replace('.', '_').replace('/', '-')
+            extent_name = sanitize_extent(extent[0]["name"])
             with open(f'/sys/kernel/scst_tgt/devices/{extent_name}/resync_size', 'w') as f:
                 f.write('1')
         except Exception as e:
@@ -141,7 +141,7 @@ class ISCSIGlobalService(Service):
             return
 
         try:
-            extent_name = extent[0]["name"].replace('.', '_')
+            extent_name = sanitize_extent(extent[0]["name"])
             with open(f'/sys/kernel/scst_tgt/devices/{extent_name}/resync_size', 'w') as f:
                 f.write('1')
         except Exception as e:

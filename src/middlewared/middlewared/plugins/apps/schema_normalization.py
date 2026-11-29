@@ -109,9 +109,15 @@ class AppSchemaService(Service):
         if all(gpu['vendor'] == 'NVIDIA' for gpu in gpu_choices.values()):
             value['use_all_gpus'] = False
 
-        for nvidia_gpu_pci_slot in list(value['nvidia_gpu_selection']):
+        for nvidia_gpu_pci_slot, gpu_config in list(value['nvidia_gpu_selection'].items()):
             if nvidia_gpu_pci_slot not in gpu_choices or gpu_choices[nvidia_gpu_pci_slot]['vendor'] != 'NVIDIA':
                 value['nvidia_gpu_selection'].pop(nvidia_gpu_pci_slot)
+            elif isinstance(gpu_config, dict) and (
+                gpu_uuid := gpu_choices[nvidia_gpu_pci_slot].get('vendor_specific_config', {}).get('uuid')
+            ):
+                # The PCI slot identifies the selection; refresh the UUID when a
+                # replacement card occupies that slot.
+                gpu_config['uuid'] = gpu_uuid
 
         return value
 
