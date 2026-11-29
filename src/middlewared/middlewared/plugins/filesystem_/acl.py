@@ -99,7 +99,7 @@ class FilesystemService(Service):
             st = self.middleware.call_sync('filesystem.stat', path)
         except CallError as e:
             if e.errno == errno.EINVAL:
-                verrors.add('f{schema}.path', 'Must be an absolute path')
+                verrors.add(f'{schema}.path', 'Must be an absolute path')
                 return loc
 
             raise e
@@ -119,31 +119,34 @@ class FilesystemService(Service):
                         'Permissions changes in ZFS control directory (.zfs) are not permitted')
             return loc
 
-        if any(st['realpath'].startswith(prefix)
+        # Compare resolved whole path components. String prefixes would allow
+        # /mnt2 and would not stop a path containing ".." from escaping /mnt.
+        real = Path(st['realpath'])
+        if any(real.is_relative_to(prefix)
                for prefix in ('/home/admin/.ssh', f'/home/{TRUENAS_ADMIN_USERNAME}/.ssh', '/root/.ssh')):
             return loc
 
-        if not st['realpath'].startswith('/mnt/'):
+        if not real.is_relative_to('/mnt') or real == Path('/mnt'):
             verrors.add(
                 f'{schema}.path',
                 "Changes to permissions on paths that are not beneath "
                 f"the directory /mnt are not permitted: {path}"
             )
 
-        elif len(Path(st['realpath']).resolve().parents) == 2:
+        elif len(real.parents) == 2:
             if not pool_mp_ok:
                 verrors.add(
                     f'{schema}.path',
                     f'The specified path is a ZFS pool mountpoint "({path})" '
                 )
 
-        elif self.middleware.call_sync('pool.dataset.path_in_locked_datasets', st['realpath']):
+        elif self.middleware.call_sync('pool.dataset.path_in_locked_datasets', str(real)):
             verrors.add(
                 f'{schema}.path',
                 'Path component is currently encrypted and locked'
             )
         else:
-            statfs_flags = self.middleware.call_sync('filesystem.statfs', path)['flags']
+            statfs_flags = self.middleware.call_sync('filesystem.statfs', str(real))['flags']
             if 'RO' in statfs_flags:
                 verrors.add(
                     f'{schema}.path',

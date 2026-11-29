@@ -329,3 +329,14 @@ def test_mkdir_chmod_failure():
         assert st["mode"] == mkdir_st["mode"]
         # mkdir succeeded, but chmod failed so we get mode based on inherited ACL (SMB preset)
         assert stat.S_IMODE(st["mode"]) == 0o770
+
+
+def test_setperm_root_ssh_dir():
+    """Paths under /root/.ssh are allowed although they are not beneath /mnt."""
+    path = "/root/.ssh/test_setperm_root_ssh_dir"
+    ssh(f"mkdir -p -m 700 /root/.ssh && touch {path} && chmod 644 {path}")
+    try:
+        call("filesystem.setperm", {"path": path, "mode": "600"}, job=True)
+        assert stat.S_IMODE(call("filesystem.stat", path)["mode"]) == 0o600
+    finally:
+        ssh(f"rm -f {path}")

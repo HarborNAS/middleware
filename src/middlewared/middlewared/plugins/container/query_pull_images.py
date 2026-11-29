@@ -10,6 +10,7 @@ from middlewared.api.current import ZFSResourceQuery, ZFSResourceSnapshotCreateQ
 from middlewared.plugins.pool_.utils import CreateImplArgs
 from middlewared.service import CallError, ServiceContext, ValidationErrors
 from middlewared.utils.network import INTERNET_TIMEOUT
+from middlewared.utils.tar import rootfs_filter
 
 from .dataset import ensure_datasets
 from .utils import container_dataset, container_dataset_mountpoint
@@ -109,7 +110,8 @@ def pull(context: ServiceContext, job: Job, pool: str, image: dict[str, typing.A
                     members = tar.getmembers()
 
                     for i, member in enumerate(members):
-                        tar.extract(member, path=mountpoint)
+                        # numeric_owner keeps the image uid and gid. A name lookup uses the host /etc/passwd.
+                        tar.extract(member, path=mountpoint, filter=rootfs_filter, numeric_owner=True)
             finally:
                 # Clean up the tarball file
                 job.set_progress(95, 'Cleaning up temporary files...')
