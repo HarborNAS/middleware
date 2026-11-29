@@ -4,6 +4,7 @@ import shutil
 
 from middlewared.api import api_method
 from middlewared.api.current import PoolExportArgs, PoolExportResult
+from middlewared.common.attachment import attachment_id
 from middlewared.service import CallError, job, private, Service, ValidationError
 from middlewared.utils.asyncio_ import asyncio_map
 
@@ -99,11 +100,10 @@ class PoolService(Service):
                 if options["cascade"]:
                     await delegate.delete(attachments)
                 else:
+                    ids = set(enable_on_import.get(delegate.name, []))
+                    ids.update(attachment_id(attachment) for attachment in attachments)
                     await delegate.disable(attachments)
-                    enable_on_import[delegate.name] = list(
-                        set(enable_on_import.get(delegate.name, [])) |
-                        {attachment['id'] for attachment in attachments}
-                    )
+                    enable_on_import[delegate.name] = list(ids)
 
         if enable_on_import:
             await self.call2(self.s.keyvalue.set, enable_on_import_key, enable_on_import)
@@ -124,22 +124,19 @@ class PoolService(Service):
         await self.middleware.call('iscsi.global.terminate_luns_for_pool', pool['name'])
 
         job.set_progress(30, 'Running pre-export actions')
-        disks = await self.middleware.call('pool.get_disks', oid)
-
         await self.middleware.call_hook('pool.pre_export', pool=pool['name'], options=options, job=job)
 
         if pool['status'] == 'OFFLINE':
             # Pool exists only in database, it's not imported
             pass
         elif options['destroy']:
+            # An unavailable vdev may have only a GUID. Wipe resolved whole disks from this pool's topology.
+            disks_to_clean = {
+                vdev['disk'] for vdev in await self.middleware.call('pool.flatten_topology', pool['topology'])
+                if vdev['type'] == 'DISK' and vdev.get('disk')
+            }
             job.set_progress(60, 'Destroying pool')
             await self.middleware.call('zfs.pool.delete', pool['name'])
-
-            disks_to_clean = disks + [
-                vdev['disk']
-                for vdev in await self.middleware.call('pool.flatten_topology', pool['topology'])
-                if vdev['type'] == 'DISK' and vdev['disk'] is not None and vdev['disk'] not in disks
-            ]
 
             async def unlabel(disk):
                 wipe_job = await self.middleware.call(

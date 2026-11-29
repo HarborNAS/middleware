@@ -8,6 +8,10 @@ if TYPE_CHECKING:
     from middlewared.main import Middleware
 
 
+def attachment_id(attachment):
+    return attachment['id'] if isinstance(attachment, dict) else attachment.id
+
+
 class FSAttachmentDelegate(ServiceChangeMixin):
     """
     Represents something (share, automatic task, etc.) that needs to be enabled or disabled when dataset

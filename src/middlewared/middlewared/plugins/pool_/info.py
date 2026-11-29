@@ -86,29 +86,30 @@ class PoolService(Service):
         Queries the database for the pool matching the given `id` and
         resolves each vdev, cache, log, special, dedup, and spare device
         to its whole-disk device name (e.g. sda, nvme0n1). If `id` is
-        not provided, disks for all pools in the database are returned.
+        not provided, disks for all currently imported database pools are returned.
 
         Raises a `ValidationError` if no pool matches the given `id` or
         if the pool is not currently imported.
         """
-        filters = list() if not oid else [['id', '=', oid]]
+        filters = [] if oid is None else [['id', '=', oid]]
         pools = self.middleware.call_sync(
             'datastore.query', 'storage.volume', filters
         )
         disks = list()
-        if not pools and oid:
+        if not pools and oid is not None:
             raise ValidationError(
                 'pool.get_disks',
                 f'pool with database id {oid!r} does not exist',
                 errno.ENOENT
             )
-            return disks
 
         for i in pools:
             try:
                 disks.extend(get_zpool_disks_impl(tls.lzh, i['vol_name']))
             except ZFSException as e:
                 if e.code == ZFSError.EZFS_NOENT:
+                    if oid is None:
+                        continue
                     raise ValidationError(
                         'pool.get_disks',
                         f'pool {i["vol_name"]!r} is not imported',
