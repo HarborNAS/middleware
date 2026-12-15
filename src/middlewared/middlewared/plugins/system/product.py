@@ -83,7 +83,7 @@ class SystemService(Service):
             raise CallError(f"Invalid version string specified: {version_str}")
 
         major = parsed_version.split(".")[0]
-        return f"https://www.truenas.com/docs/scale/{major}/gettingstarted/versionnotes"
+        return f"https://harboros.ai/docs/scale/{major}/gettingstarted/versionnotes"
 
     @api_method(
         SystemVersionArgs,

@@ -65,6 +65,7 @@ from middlewared.utils import BOOT_POOL_NAME_VALID
 from middlewared.utils.contextlib import asyncnullcontext
 from middlewared.utils.pwenc import PWENC_FILE_SECRET
 from middlewared.utils.zfs import query_imported_fast_impl
+from middlewared.plugins.account_.constants import TRUENAS_ADMIN_USERNAME
 
 
 ENCRYPTION_CACHE_LOCK = asyncio.Lock()
@@ -480,7 +481,7 @@ class FailoverService(ConfigService):
         self.send_license()
         self.send_pwenc_secret()
         self.send_small_file('/home/admin/.ssh/authorized_keys')
-        self.send_small_file('/home/truenas_admin/.ssh/authorized_keys')
+        self.send_small_file(f'/home/{TRUENAS_ADMIN_USERNAME}/.ssh/authorized_keys')
         self.send_small_file('/root/.ssh/authorized_keys')
         self.send_small_file(ZPOOL_CACHE_FILE, ZPOOL_CACHE_FILE_OVERWRITE)
         self.send_small_file('/data/subsystems/snmp/truenas_pysnmp.conf')

@@ -35,6 +35,7 @@ from middlewared.utils.filesystem.acl import (
 from middlewared.utils.filesystem.directory import directory_is_empty
 from truenas_os_pyutils.mount import iter_mountinfo, statmount
 from middlewared.utils.path import FSLocation, path_location
+from middlewared.plugins.account_.constants import TRUENAS_ADMIN_USERNAME
 from .utils import (
     AclTool, AclToolAction, ATAclOptions, ATChownOptions, ATPermOptions,
     calculate_inherited_acl,
@@ -120,7 +121,7 @@ class FilesystemService(Service):
         # Compare whole path components of the resolved path
         real = Path(st['realpath'])
         if any(real.is_relative_to(prefix)
-               for prefix in ('/home/admin/.ssh', '/home/truenas_admin/.ssh', '/root/.ssh')):
+               for prefix in ('/home/admin/.ssh', f'/home/{TRUENAS_ADMIN_USERNAME}/.ssh', '/root/.ssh')):
             return loc
 
         if not real.is_relative_to('/mnt') or real == Path('/mnt'):

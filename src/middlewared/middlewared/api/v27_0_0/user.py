@@ -18,7 +18,7 @@ from middlewared.api.base import (
     single_argument_args,
     single_argument_result
 )
-from middlewared.plugins.account_.constants import DEFAULT_HOME_PATH
+from middlewared.plugins.account_.constants import DEFAULT_HOME_PATH, TRUENAS_ADMIN_USERNAME
 
 __all__ = ["UserEntry",
            "UserCreateArgs", "UserCreateResult",
@@ -424,7 +424,7 @@ class UserSetupLocalAdministratorOptions(BaseModel):
 
 
 class UserSetupLocalAdministratorArgs(BaseModel):
-    username: Literal['root', 'truenas_admin'] = Field(description="Administrator username to configure.")
+    username: Literal['root', TRUENAS_ADMIN_USERNAME] = Field(description="Administrator username to configure.")
     password: Secret[str] = Field(description="Password for the administrator account.")
     options: UserSetupLocalAdministratorOptions = Field(
         default_factory=UserSetupLocalAdministratorOptions,

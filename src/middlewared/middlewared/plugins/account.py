@@ -77,7 +77,7 @@ from middlewared.utils.webshare import WEBSHARE_GROUP
 from middlewared.plugins.account_.constants import (
     ADMIN_UID, ADMIN_GID, CONTAINER_ROOT_UID, SKEL_PATH, DEFAULT_HOME_PATH,
     IDMAP_COUNT, USERNS_IDMAP_DIRECT, USERNS_IDMAP_NONE, ALLOWED_BUILTIN_GIDS,
-    SYNTHETIC_CONTAINER_ROOT, NO_LOGIN_SHELL, MIN_AUTO_XID
+    SYNTHETIC_CONTAINER_ROOT, NO_LOGIN_SHELL, MIN_AUTO_XID, TRUENAS_ADMIN_USERNAME,
 )
 from middlewared.plugins.smb_.constants import SMBBuiltin
 from middlewared.plugins.idmap_.idmap_constants import (
@@ -1448,7 +1448,7 @@ class UserService(CRUDService):
         if await self.middleware.call('user.has_local_administrator_set_up'):
             raise CallError('Local administrator is already set up', errno.EEXIST)
 
-        if username == 'truenas_admin':
+        if username == TRUENAS_ADMIN_USERNAME:
             # first check based on NSS to catch collisions with AD / LDAP users
             try:
                 pwd_obj = await self.middleware.call('user.get_user_obj', {'uid': ADMIN_UID})
