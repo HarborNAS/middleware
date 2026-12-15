@@ -3,6 +3,7 @@ import errno
 import functools
 import os
 import pathlib
+import shutil
 import stat as statlib
 import time
 from typing import Literal
@@ -25,7 +26,12 @@ from middlewared.api.current import (
     FilesystemSetZfsAttributesArgs, FilesystemSetZfsAttributesResult,
     FilesystemGetZfsAttributesArgs, FilesystemGetZfsAttributesResult,
     FilesystemGetArgs, FilesystemGetResult,
+    FilesystemGetArchiveArgs, FilesystemGetArchiveResult,
     FilesystemPutArgs, FilesystemPutResult,
+    FilesystemRenameArgs, FilesystemRenameResult,
+    FilesystemCopyArgs, FilesystemCopyResult,
+    FilesystemMoveArgs, FilesystemMoveResult,
+    FilesystemDeleteArgs, FilesystemDeleteResult,
     FileFollowTailEventSourceArgs, FileFollowTailEventSourceEvent,
 )
 from middlewared.common.event_source.manager import Subscriber
@@ -40,7 +46,7 @@ from middlewared.utils.filter_list import filter_list
 from middlewared.utils.filesystem import attrs, stat_x
 from middlewared.utils.filesystem.acl import acl_is_present, ACL_UNDEFINED_ID, statx_acl_is_trivial
 from middlewared.utils.filesystem.constants import FileType
-from middlewared.utils.filesystem.directory import DirectoryIterator, DirectoryRequestMask
+from middlewared.utils.filesystem.directory import ALL_ATTRS, DirectoryIterator, DirectoryRequestMask
 from truenas_os_pyutils.io import safe_open
 from truenas_os_pyutils.mount import iter_mountinfo, statmount
 from truenas_os_pyutils.truenas_shutil import copysendfile, copysplice
@@ -342,6 +348,11 @@ class FilesystemService(Service):
                     path, options['mode'], exc_info=True
                 )
 
+        try:
+            acl = acl_is_present(os.listxattr(path))
+        except OSError:
+            acl = False
+
         return {
             'name': p.parts[-1],
             'path': path,
@@ -350,7 +361,8 @@ class FilesystemService(Service):
             'size': stat.stx_size,
             'allocation_size': stat.stx_blocks * 512,
             'mode': stat.stx_mode,
-            'acl': acl_is_present(os.listxattr(path)),
+            'mtime': stat.stx_mtime,
+            'acl': acl,
             'uid': stat.stx_uid,
             'gid': stat.stx_gid,
             'is_mountpoint': False,
@@ -420,6 +432,15 @@ class FilesystemService(Service):
                 self.get_zfs_attributes(str(path))
             except CallError:
                 raise
+            except OSError as e:
+                # Non-ZFS filesystems (e.g. USB-mounted FAT/ext/NTFS) fail the
+                # ZFS ioctl with ENOTTY or EINVAL. Drop ZFS_ATTRS from the
+                # request so the directory can still be listed.
+                if e.errno not in (errno.ENOTTY, errno.EINVAL):
+                    raise CallError(f'{path}: ZFS attributes are not supported.')
+                if request_mask is None:
+                    request_mask = ALL_ATTRS
+                request_mask &= ~DirectoryRequestMask.ZFS_ATTRS
             except Exception:
                 raise CallError(f'{path}: ZFS attributes are not supported.')
 
@@ -553,7 +574,10 @@ class FilesystemService(Service):
         except KeyError:
             stat['group'] = None
 
-        stat['acl'] = not statx_acl_is_trivial(st['st']) and acl_is_present(os.listxattr(path))
+        try:
+            stat['acl'] = not statx_acl_is_trivial(st['st']) and acl_is_present(os.listxattr(path))
+        except OSError:
+            stat['acl'] = False
 
         return stat
 
@@ -608,6 +632,69 @@ class FilesystemService(Service):
             # userspace fallback would lseek() the pipe and raise ESPIPE.
             if os.fstat(f.fileno()).st_size > 0:
                 copysendfile(f.fileno(), job.pipes.output.w.fileno())
+
+    @api_method(
+        FilesystemGetArchiveArgs, FilesystemGetArchiveResult,
+        audit='Filesystem get archive',
+        roles=['FILESYSTEM_DATA_READ']
+    )
+    @job(pipes=["output"])
+    def get_archive(self, job, data):
+        """
+        Job to get contents of multiple files/directories as a ZIP archive.
+
+        `paths` is a list of absolute paths to include in the archive.
+        Files are added with their basename; directories are added recursively.
+        """
+        import zipfile
+
+        paths = data['paths']
+
+        if not paths:
+            raise CallError('At least one path is required', errno.EINVAL)
+
+        # Validate all paths exist and are within allowed areas
+        for path in paths:
+            p = pathlib.Path(path)
+            if not p.is_absolute():
+                raise CallError(f'{path}: path must be absolute', errno.EINVAL)
+            if not p.exists():
+                raise CallError(f'{path}: path does not exist', errno.ENOENT)
+            realpath = os.path.realpath(path)
+            if not realpath.startswith('/mnt/'):
+                raise CallError(f'{path}: path not permitted', errno.EPERM)
+
+        # Create ZIP archive and write to output pipe
+        with zipfile.ZipFile(job.pipes.output.w, 'w', zipfile.ZIP_DEFLATED) as zf:
+            # Track used names to handle duplicates
+            used_names = {}
+
+            for path in paths:
+                p = pathlib.Path(path)
+                base_name = p.name
+
+                # Handle duplicate names by adding suffix
+                if base_name in used_names:
+                    used_names[base_name] += 1
+                    name_parts = base_name.rsplit('.', 1)
+                    if len(name_parts) == 2:
+                        archive_name = f"{name_parts[0]}_{used_names[base_name]}.{name_parts[1]}"
+                    else:
+                        archive_name = f"{base_name}_{used_names[base_name]}"
+                else:
+                    used_names[base_name] = 0
+                    archive_name = base_name
+
+                if p.is_file():
+                    zf.write(path, archive_name)
+                elif p.is_dir():
+                    # Add directory recursively
+                    for root, dirs, files in os.walk(path):
+                        for file in files:
+                            file_path = os.path.join(root, file)
+                            # Create relative path within archive
+                            rel_path = os.path.relpath(file_path, p.parent)
+                            zf.write(file_path, rel_path)
 
     @api_method(FilesystemPutArgs, FilesystemPutResult, audit='Filesystem put', roles=['FULL_ADMIN'])
     @job(pipes=["input"])
@@ -706,3 +793,263 @@ class FilesystemService(Service):
         for k in ['total_blocks', 'free_blocks', 'avail_blocks', 'total_bytes', 'free_bytes', 'avail_bytes']:
             result[f'{k}_str'] = str(result[k])
         return result
+
+    @api_method(
+        FilesystemRenameArgs, FilesystemRenameResult,
+        roles=['FILESYSTEM_DATA_WRITE'],
+        audit='Filesystem rename',
+        audit_extended=lambda data: f"{data['src']} -> {data['dst']}"
+    )
+    def rename(self, data):
+        """
+        Rename or move a file or directory from `src` to `dst`.
+
+        This is equivalent to the POSIX rename() system call.
+        If the destination exists and is a file, it will be replaced.
+        If the destination exists and is a directory, an error will be raised.
+        """
+        src = pathlib.Path(data['src'])
+        dst = pathlib.Path(data['dst'])
+
+        if not src.is_absolute():
+            raise CallError(f'{data["src"]}: source path must be absolute', errno.EINVAL)
+
+        if not dst.is_absolute():
+            raise CallError(f'{data["dst"]}: destination path must be absolute', errno.EINVAL)
+
+        if not src.exists():
+            raise CallError(f'{data["src"]}: source path does not exist', errno.ENOENT)
+
+        # Validate paths are within allowed areas
+        src_realpath = os.path.realpath(data['src'])
+        dst_realpath = os.path.realpath(os.path.dirname(data['dst']))
+        for path in [src_realpath, dst_realpath]:
+            if not path.startswith('/mnt/'):
+                raise CallError(f'{path}: path not permitted', errno.EPERM)
+        _require_service_write_allowed(self.middleware, 'filesystem.rename.src', src_realpath)
+        _require_service_write_allowed(self.middleware, 'filesystem.rename.dst', dst_realpath)
+
+        try:
+            os.rename(data['src'], data['dst'])
+        except OSError as e:
+            raise CallError(f'Failed to rename {data["src"]} to {data["dst"]}: {e.strerror}', e.errno)
+
+        return True
+
+    @api_method(
+        FilesystemCopyArgs, FilesystemCopyResult,
+        roles=['FILESYSTEM_DATA_WRITE'],
+        audit='Filesystem copy',
+        audit_extended=lambda data: f"{data['src']} -> {data['dst']}"
+    )
+    @job(lock=lambda args: f'filesystem_copy_{args[0]["src"]}')
+    def copy(self, job, data):
+        """
+        Copy a file or directory from `src` to `dst`.
+
+        If `src` is a directory and `options.recursive` is True (default),
+        the entire directory tree will be copied.
+
+        If `options.preserve_attrs` is True, file attributes (mode, timestamps)
+        will be preserved.
+        """
+        src = pathlib.Path(data['src'])
+        dst = pathlib.Path(data['dst'])
+        options = data.get('options', {})
+
+        if not src.is_absolute():
+            raise CallError(f'{data["src"]}: source path must be absolute', errno.EINVAL)
+
+        if not dst.is_absolute():
+            raise CallError(f'{data["dst"]}: destination path must be absolute', errno.EINVAL)
+
+        if not src.exists():
+            raise CallError(f'{data["src"]}: source path does not exist', errno.ENOENT)
+
+        # Validate paths are within allowed areas
+        src_realpath = os.path.realpath(data['src'])
+        dst_parent = os.path.dirname(data['dst'])
+        if dst_parent:
+            dst_realpath = os.path.realpath(dst_parent)
+        else:
+            dst_realpath = os.path.realpath(data['dst'])
+
+        for path in [src_realpath, dst_realpath]:
+            if not path.startswith('/mnt/'):
+                raise CallError(f'{path}: path not permitted', errno.EPERM)
+        _require_service_write_allowed(self.middleware, 'filesystem.copy.dst', dst_realpath)
+
+        try:
+            if src.is_dir():
+                if not options.get('recursive', True):
+                    raise CallError(f'{data["src"]} is a directory. Use recursive option to copy directories.')
+
+                if options.get('preserve_attrs', False):
+                    shutil.copytree(data['src'], data['dst'], copy_function=shutil.copy2)
+                else:
+                    shutil.copytree(data['src'], data['dst'])
+            else:
+                if options.get('preserve_attrs', False):
+                    shutil.copy2(data['src'], data['dst'])
+                else:
+                    shutil.copy(data['src'], data['dst'])
+        except OSError as e:
+            raise CallError(f'Failed to copy {data["src"]} to {data["dst"]}: {e.strerror}', e.errno)
+        except shutil.Error as e:
+            raise CallError(f'Failed to copy {data["src"]} to {data["dst"]}: {str(e)}')
+
+        return True
+
+    @api_method(
+        FilesystemMoveArgs, FilesystemMoveResult,
+        roles=['FILESYSTEM_DATA_WRITE'],
+        audit='Filesystem move',
+        audit_extended=lambda data: f"{data['src']} -> {data['dst']}"
+    )
+    @job(lock=lambda args: f'filesystem_move_{args[0]["dst"]}')
+    def move(self, job, data):
+        """
+        Move files or directories to a destination directory.
+
+        `src` is a list of source paths to move.
+        `dst` is the destination directory path.
+
+        This method automatically handles both same-filesystem moves (using rename)
+        and cross-filesystem moves (using copy + delete).
+
+        For cross-filesystem moves, file attributes and timestamps are preserved.
+        """
+        sources = data['src']
+        dst_dir = pathlib.Path(data['dst'])
+        options = data.get('options', {})
+
+        if not sources:
+            raise CallError('At least one source path is required', errno.EINVAL)
+
+        if not dst_dir.is_absolute():
+            raise CallError(f'{data["dst"]}: destination path must be absolute', errno.EINVAL)
+
+        if not dst_dir.exists():
+            raise CallError(f'{data["dst"]}: destination directory does not exist', errno.ENOENT)
+
+        if not dst_dir.is_dir():
+            raise CallError(f'{data["dst"]}: destination must be a directory', errno.ENOTDIR)
+
+        # Validate destination is within allowed areas
+        dst_realpath = os.path.realpath(data['dst'])
+        if not dst_realpath.startswith('/mnt/'):
+            raise CallError(f'{data["dst"]}: path not permitted', errno.EPERM)
+        _require_service_write_allowed(self.middleware, 'filesystem.move.dst', dst_realpath)
+
+        # Get destination mount_id for comparison
+        try:
+            dst_stat = stat_x.statx_entry_impl(dst_dir)
+            dst_mount_id = dst_stat['st'].stx_mnt_id
+        except Exception as e:
+            raise CallError(f'Failed to stat destination: {e}', errno.EIO)
+
+        total = len(sources)
+        moved = 0
+
+        for src_path in sources:
+            src = pathlib.Path(src_path)
+
+            if not src.is_absolute():
+                raise CallError(f'{src_path}: source path must be absolute', errno.EINVAL)
+
+            if not src.exists():
+                raise CallError(f'{src_path}: source path does not exist', errno.ENOENT)
+
+            # Validate source is within allowed areas
+            src_realpath = os.path.realpath(src_path)
+            if not src_realpath.startswith('/mnt/'):
+                raise CallError(f'{src_path}: path not permitted', errno.EPERM)
+            _require_service_write_allowed(self.middleware, 'filesystem.move.src', src_realpath)
+
+            # Prevent moving mount points
+            if src.is_mount():
+                raise CallError(f'{src_path}: cannot move a mount point', errno.EPERM)
+
+            # Determine destination file path
+            dest_path = dst_dir / src.name
+
+            # Check if source and destination are on the same filesystem
+            try:
+                src_stat = stat_x.statx_entry_impl(src)
+                src_mount_id = src_stat['st'].stx_mnt_id
+            except Exception as e:
+                raise CallError(f'Failed to stat source: {e}', errno.EIO)
+
+            same_fs = (src_mount_id == dst_mount_id)
+
+            try:
+                if same_fs:
+                    # Same filesystem - use rename (fast, atomic)
+                    os.rename(src_path, str(dest_path))
+                else:
+                    # Cross filesystem - copy then delete
+                    if src.is_dir():
+                        if not options.get('recursive', True):
+                            raise CallError(f'{src_path} is a directory. Use recursive option.')
+                        shutil.copytree(src_path, str(dest_path), copy_function=shutil.copy2)
+                        shutil.rmtree(src_path)
+                    else:
+                        shutil.copy2(src_path, str(dest_path))
+                        os.unlink(src_path)
+            except OSError as e:
+                raise CallError(f'Failed to move {src_path} to {dest_path}: {e.strerror}', e.errno)
+            except shutil.Error as e:
+                raise CallError(f'Failed to move {src_path} to {dest_path}: {str(e)}')
+
+            moved += 1
+            job.set_progress(int((moved / total) * 100), f'Moved {moved}/{total} items')
+
+        return True
+
+    @api_method(
+        FilesystemDeleteArgs, FilesystemDeleteResult,
+        roles=['FILESYSTEM_DATA_WRITE'],
+        audit='Filesystem delete',
+        audit_extended=lambda data: data['path']
+    )
+    def delete(self, data):
+        """
+        Delete a file or directory at the specified path.
+
+        If the path is a directory and `options.recursive` is True,
+        the entire directory tree will be deleted.
+
+        If the path is a directory and `options.recursive` is False (default),
+        an error will be raised if the directory is not empty.
+        """
+        path = pathlib.Path(data['path'])
+        options = data.get('options', {})
+
+        if not path.is_absolute():
+            raise CallError(f'{data["path"]}: path must be absolute', errno.EINVAL)
+
+        if not path.exists():
+            raise CallError(f'{data["path"]}: path does not exist', errno.ENOENT)
+
+        # Validate path is within allowed areas
+        realpath = os.path.realpath(data['path'])
+        if not realpath.startswith('/mnt/'):
+            raise CallError(f'{data["path"]}: path not permitted', errno.EPERM)
+        _require_service_write_allowed(self.middleware, 'filesystem.delete.path', realpath)
+
+        # Prevent deleting mount points
+        if path.is_mount():
+            raise CallError(f'{data["path"]}: cannot delete a mount point', errno.EPERM)
+
+        try:
+            if path.is_dir():
+                if options.get('recursive', False):
+                    shutil.rmtree(data['path'])
+                else:
+                    os.rmdir(data['path'])
+            else:
+                os.unlink(data['path'])
+        except OSError as e:
+            raise CallError(f'Failed to delete {data["path"]}: {e.strerror}', e.errno)
+
+        return True

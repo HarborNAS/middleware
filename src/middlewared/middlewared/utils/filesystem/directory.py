@@ -263,6 +263,7 @@ class DirectoryIterator(Generic[T_DirEntry]):
             'size': stat.stx_size,
             'allocation_size': stat.stx_blocks * 512,
             'mode': stat.stx_mode,
+            'mtime': stat.stx_mtime,
             'acl': acl,
             'uid': stat.stx_uid,
             'gid': stat.stx_gid,
@@ -305,15 +306,20 @@ class DirectoryIterator(Generic[T_DirEntry]):
                 realpath = None
 
             if self.__request_mask & int(DirectoryRequestMask.XATTRS):
-                xattrs = os.listxattr(fd)
+                try:
+                    xattrs = os.listxattr(fd)
+                except OSError:
+                    xattrs = []
             else:
                 xattrs = None
 
             if self.__request_mask & int(DirectoryRequestMask.ACL):
                 # try to avoid listing xattrs twice
-                acl = not statx_acl_is_trivial(st['st']) and acl_is_present(
-                    os.listxattr(fd) if xattrs is None else xattrs
-                )
+                try:
+                    acl_xattrs = os.listxattr(fd) if xattrs is None else xattrs
+                    acl = not statx_acl_is_trivial(st['st']) and acl_is_present(acl_xattrs)
+                except OSError:
+                    acl = False
             else:
                 acl = None
 

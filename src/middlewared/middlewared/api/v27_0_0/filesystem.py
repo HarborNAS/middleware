@@ -27,7 +27,12 @@ __all__ = [
     'FilesystemSetZfsAttributesArgs', 'FilesystemSetZfsAttributesResult',
     'FilesystemGetZfsAttributesArgs', 'FilesystemGetZfsAttributesResult',
     'FilesystemGetArgs', 'FilesystemGetResult',
+    'FilesystemGetArchiveArgs', 'FilesystemGetArchiveResult',
     'FilesystemPutArgs', 'FilesystemPutResult',
+    'FilesystemRenameArgs', 'FilesystemRenameResult',
+    'FilesystemCopyArgs', 'FilesystemCopyResult',
+    'FilesystemMoveArgs', 'FilesystemMoveResult',
+    'FilesystemDeleteArgs', 'FilesystemDeleteResult',
     'FileFollowTailEventSourceArgs', 'FileFollowTailEventSourceEvent',
 ]
 
@@ -185,6 +190,9 @@ class FilesystemDirEntry(BaseModel):
         description=(
             "Entry's mode including file type information and file permission bits. This corresponds with stx_mode."
         ),
+    )
+    mtime: float = Field(
+        description="Time of last modification. Corresponds with stx_mtime. This is mutable from userspace.",
     )
     mount_id: int = Field(
         description=(
@@ -479,3 +487,78 @@ class FileFollowTailEventSourceArgs(BaseModel):
 @single_argument_result
 class FileFollowTailEventSourceEvent(BaseModel):
     data: str = Field(description="New data appended to the file being followed.")
+
+
+@single_argument_args('filesystem_rename')
+class FilesystemRenameArgs(BaseModel):
+    src: NonEmptyString = Field(description="Source path to rename or move.")
+    dst: NonEmptyString = Field(description="Destination path.")
+
+
+class FilesystemRenameResult(BaseModel):
+    result: Literal[True] = Field(description="Returns `true` when the rename operation is successful.")
+
+
+class FilesystemCopyOptions(BaseModel):
+    recursive: bool = Field(default=True, description="Copy directories recursively.")
+    preserve_attrs: bool = Field(default=False, description="Preserve file attributes (mode, timestamps, etc.).")
+
+
+@single_argument_args('filesystem_copy')
+class FilesystemCopyArgs(BaseModel):
+    src: NonEmptyString = Field(description="Source path to copy.")
+    dst: NonEmptyString = Field(description="Destination path.")
+    options: FilesystemCopyOptions = Field(
+        default=FilesystemCopyOptions(),
+        description="Options controlling copy behavior.",
+    )
+
+
+class FilesystemCopyResult(BaseModel):
+    result: Literal[True] = Field(description="Returns `true` when the copy operation is successful.")
+
+
+class FilesystemMoveOptions(BaseModel):
+    """Options for the filesystem move operation."""
+
+    recursive: bool = Field(default=True, description="Move directories recursively.")
+
+
+@single_argument_args('filesystem_move')
+class FilesystemMoveArgs(BaseModel):
+    src: list[NonEmptyString] = Field(description="List of source paths to move.")
+    dst: NonEmptyString = Field(description="Destination directory path.")
+    options: FilesystemMoveOptions = Field(
+        default=FilesystemMoveOptions(),
+        description="Options controlling move behavior.",
+    )
+
+
+class FilesystemMoveResult(BaseModel):
+    result: Literal[True] = Field(description="Returns `true` when the move operation is successful.")
+
+
+class FilesystemDeleteOptions(BaseModel):
+    recursive: bool = Field(default=False, description="Delete directories recursively.")
+
+
+@single_argument_args('filesystem_delete')
+class FilesystemDeleteArgs(BaseModel):
+    path: NonEmptyString = Field(description="Path to delete.")
+    options: FilesystemDeleteOptions = Field(
+        default=FilesystemDeleteOptions(),
+        description="Options controlling delete behavior.",
+    )
+
+
+class FilesystemDeleteResult(BaseModel):
+    result: Literal[True] = Field(description="Returns `true` when the delete operation is successful.")
+
+
+@single_argument_args('filesystem_get_archive')
+class FilesystemGetArchiveArgs(BaseModel):
+    paths: list[NonEmptyString] = Field(description="List of absolute paths to include in the archive.")
+
+
+class FilesystemGetArchiveResult(BaseModel):
+    result: None = Field(description="Returns `null` when the archive is successfully created.")
