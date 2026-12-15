@@ -203,4 +203,6 @@ class ContainerDeviceGpuChoicesArgs(BaseModel):
 
 
 class ContainerDeviceGpuChoicesResult(BaseModel):
-    result: dict = Field(description="Available GPU(s) for container attachment.")
+    result: dict[str, str | dict] = Field(
+        description="Available GPU(s) for container attachment. Blocked GPUs may include structured readiness details.",
+    )

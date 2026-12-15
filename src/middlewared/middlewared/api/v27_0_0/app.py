@@ -400,6 +400,34 @@ class GPU(BaseModel):
     pci_slot: NonEmptyString | None = Field(
         description="PCI slot identifier where the GPU is installed. `null` if not available.",
     )
+    readiness: dict = Field(
+        default_factory=dict,
+        description="Readiness details for host driver, device nodes, runtime, and container passthrough.",
+    )
+    capabilities: list[str] = Field(
+        default_factory=list,
+        description="High-level capabilities this GPU can provide to Apps or containers.",
+    )
+    failure_reason: NonEmptyString | None = Field(
+        default=None,
+        description="Machine-readable reason why this GPU cannot currently be assigned.",
+    )
+    recommended_actions: list[str] = Field(
+        default_factory=list,
+        description="Safe next actions to make this GPU usable.",
+    )
+    device_nodes: dict = Field(
+        default_factory=dict,
+        description="Host device node availability relevant to this GPU.",
+    )
+    container_runtime: dict = Field(
+        default_factory=dict,
+        description="Container runtime readiness relevant to this GPU.",
+    )
+    os_profile: dict | None = Field(
+        default=None,
+        description="Optional OS-level remediation profile for matched hardware diagnostics.",
+    )
 
 
 class AppGPUResponse(RootModel[dict[str, GPU]]):

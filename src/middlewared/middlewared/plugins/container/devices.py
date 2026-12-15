@@ -11,6 +11,7 @@ from middlewared.api.current import (
     ContainerDeviceUsbChoicesArgs, ContainerDeviceUsbChoicesResult,
     ContainerDeviceGpuChoicesArgs, ContainerDeviceGpuChoicesResult,
 )
+from middlewared.plugins.apps.resources_utils import gpu_assignment_blocked, gpu_host_state, gpu_readiness
 from middlewared.service import CRUDService, private
 from middlewared.utils.libvirt.device_factory import DeviceFactory
 from middlewared.utils.libvirt.mixin import DeviceMixin
@@ -122,8 +123,32 @@ class ContainerDeviceService(CRUDService, DeviceMixin):
         """
         Available choices for GPU devices.
         """
-        return {
-            gpu['addr']['pci_slot']: gpu['vendor']
-            for gpu in await self.middleware.call('device.get_gpus')
-            if gpu['vendor'] in ('AMD', 'INTEL', 'NVIDIA') and gpu['available_to_host']
-        }
+        host_state = await self.middleware.run_in_thread(gpu_host_state)
+        choices = {}
+        for gpu in await self.middleware.call('device.get_gpus'):
+            if gpu['vendor'] not in ('AMD', 'INTEL', 'NVIDIA'):
+                continue
+            if not gpu['available_to_host']:
+                continue
+            vendor = gpu['vendor']
+            if vendor == 'AMD':
+                readiness = gpu_readiness(gpu, host_state)
+                if gpu_assignment_blocked(readiness['failure_reason']):
+                    choices[gpu['addr']['pci_slot']] = {
+                        'pci_slot': gpu['addr']['pci_slot'],
+                        'gpu_type': vendor,
+                        'description': gpu['description'],
+                        'available': False,
+                        'error': readiness['failure_reason'],
+                        'readiness': readiness,
+                        'capabilities': readiness['capabilities'],
+                        'failure_reason': readiness['failure_reason'],
+                        'recommended_actions': readiness['recommended_actions'],
+                        'device_nodes': readiness['device_nodes'],
+                        'container_runtime': readiness['container_runtime'],
+                        'os_profile': readiness['os_profile'],
+                    }
+                    continue
+            choices[gpu['addr']['pci_slot']] = vendor
+
+        return choices
