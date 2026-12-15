@@ -17,6 +17,7 @@ __all__ = [
     "SystemAdvancedSyslogCertificateChoicesResult", "SystemAdvancedUpdateArgs", "SystemAdvancedUpdateResult",
     "SystemAdvancedUpdateGpuPciIdsArgs", "SystemAdvancedUpdateGpuPciIdsResult",
     "SystemAdvancedNvidiaPresentArgs", "SystemAdvancedNvidiaPresentResult",
+    "SystemAdvancedNvidiaStatusEntry", "SystemAdvancedNvidiaStatusArgs", "SystemAdvancedNvidiaStatusResult",
 ]
 
 
@@ -97,7 +98,9 @@ class SystemAdvancedEntry(BaseModel):
         description="List of GPU PCI IDs to isolate from the host system for VM passthrough.",
     )
     kernel_extra_options: str = Field(description="Additional kernel boot parameters to pass to the Linux kernel.")
-    nvidia: bool = Field(description="Whether NVIDIA GPU support is enabled.")
+    nvidia: bool = Field(
+        description="Whether NVIDIA GPU support is requested. Query `system.advanced.nvidia_status` for observed availability.",
+    )
 
 
 class SystemAdvancedUpdate(SystemAdvancedEntry, metaclass=ForUpdateMetaclass):
@@ -194,3 +197,25 @@ class SystemAdvancedNvidiaPresentArgs(BaseModel):
 
 class SystemAdvancedNvidiaPresentResult(BaseModel):
     result: bool = Field(description="Whether a non-isolated NVIDIA GPU is present in the system.")
+
+
+class SystemAdvancedNvidiaStatusEntry(BaseModel):
+    enabled: bool = Field(description="The requested NVIDIA enablement setting, separate from runtime readiness.")
+    state: Literal['UNKNOWN', 'DISABLED', 'NO_DEVICE', 'READY', 'ERROR'] = Field(
+        description="Observed setup result. READY confirms driver/device checks, not inference qualification.",
+    )
+    stage: Literal['not_checked', 'extension', 'module', 'device', 'complete'] = Field(
+        description="Setup stage associated with the last result.",
+    )
+    error: str | None = Field(description="Bounded diagnostic for a failed setup stage, otherwise null.")
+    checked_at: str | None = Field(
+        description="UTC timestamp of the observation, or null when this boot/setting has not been checked.",
+    )
+
+
+class SystemAdvancedNvidiaStatusArgs(BaseModel):
+    pass
+
+
+class SystemAdvancedNvidiaStatusResult(BaseModel):
+    result: SystemAdvancedNvidiaStatusEntry = Field(description="Observed NVIDIA activation status.")
