@@ -5,6 +5,10 @@ from middlewared.service import ServiceChangeMixin, SharingTaskService
 from middlewared.service.sharing_service import dataset_split
 
 
+def attachment_id(attachment):
+    return attachment['id'] if isinstance(attachment, dict) else attachment.id
+
+
 @dataclass(slots=True, frozen=True, kw_only=True)
 class LocalPathWriter:
     """An enabled item that may write the files under `path`. `dataset` and `relative_path` are the path as the

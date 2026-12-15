@@ -9,6 +9,7 @@ from middlewared.api.current import (
     PoolReimportArgs, PoolReimportResult,
     ZFSResourceQuery,
 )
+from middlewared.common.attachment import attachment_id
 from middlewared.plugins.pool_.utils import UpdateImplArgs
 from middlewared.service import CallError, InstanceNotFound, Service, ValidationError, job, private
 from middlewared.utils.filesystem import attrs as fs_attrs
@@ -222,7 +223,7 @@ class PoolService(Service):
                         attachments = await delegate.query(pool['path'], False)
                         attachments = [
                             attachment for attachment in attachments
-                            if (attachment['id'] if isinstance(attachment, dict) else attachment.id) in ids
+                            if attachment_id(attachment) in ids
                         ]
                         if attachments:
                             await delegate.toggle(attachments, True)
