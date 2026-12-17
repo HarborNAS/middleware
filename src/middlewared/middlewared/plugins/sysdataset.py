@@ -756,7 +756,9 @@ class SystemDatasetService(ConfigService):
             # the system dataset so any service that could potentially open
             # a file descriptor underneath /var/log will no longer need to be
             # stopped/restarted to allow the system dataset to migrate
-            restart = ['netdata', 'truenas_zfstierd']
+            restart = ['netdata']
+            if self.middleware.call_sync('service.started', 'truenas_zfstierd'):
+                restart.append('truenas_zfstierd')
             if self.middleware.call_sync('service.started', 'nfs'):
                 restart.append('nfs')
             if self.middleware.call_sync('service.started', 'open-vm-tools'):

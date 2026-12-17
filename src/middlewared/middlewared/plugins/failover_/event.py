@@ -858,9 +858,10 @@ class FailoverEventsService(Service):
         # absent (leaving the daemon disabled) until it is regenerated on service
         # start. Restart rather than reload so the daemon also reopens its LMDB job
         # store against the just-remounted system dataset.
-        logger.info('Restarting ZFS tier daemon')
-        self.run_call('service.control', 'RESTART', 'truenas_zfstierd', job=True)
-        logger.info('Done restarting ZFS tier daemon')
+        if self.run_call('service.started', 'truenas_zfstierd'):
+            logger.info('Restarting ZFS tier daemon')
+            self.run_call('service.control', 'RESTART', 'truenas_zfstierd', job=True)
+            logger.info('Done restarting ZFS tier daemon')
 
         logger.info('Loading replication task state')
         self.run_call('zettarepl.load_state')
